@@ -6,6 +6,7 @@ with Beacon.Transport.UDP;
 with Demo_Config; use Demo_Config;
 with Telemetry; use Telemetry;
 with Telemetry.Codecs; use Telemetry.Codecs;
+with Ada.Real_Time; use Ada.Real_Time;
 procedure LCD_Display is
    package Temp_In is new Beacon.Bridge
      (Temperature_Topic, Temperature_Topic_Id, Serialize_Reading, Deserialize_Reading);
@@ -25,6 +26,16 @@ procedure LCD_Display is
    Have_T, Have_H, Stopped : Boolean := False;
    Last_T, Last_H : Float := 0.0;
    Temp_Seq, Hum_Seq : Natural := 0;
+   --  UC-18 timed receive diagnostics
+   Receive_Timeout : constant Duration := 0.025;
+
+   Temp_Timeouts : Natural := 0;
+   Hum_Timeouts  : Natural := 0;
+
+   Temp_Last_Success : Boolean := False;
+   Hum_Last_Success  : Boolean := False;
+
+   Next_Draw : Time := Clock + Seconds (1);
 
    procedure Draw;
 
@@ -50,6 +61,18 @@ procedure LCD_Display is
       else
          Put_Line ("| STATUS: RUNNING");
       end if;
+      Put_Line ("|--------------------------------------|");
+      Put_Line ("| UC-18: TIMED RECEIVE                 |");
+
+      Put_Line
+      ("| Temperature: "
+         & (if Temp_Last_Success then "RECEIVED" else "TIMEOUT")
+         & "   Timeouts:" & Temp_Timeouts'Image);
+
+      Put_Line
+      ("| Humidity:    "
+         & (if Hum_Last_Success then "RECEIVED" else "TIMEOUT")
+         & "   Timeouts:" & Hum_Timeouts'Image);
       Put_Line ("+--------------------------------------+");
       Flush;
    end Draw;
@@ -66,36 +89,61 @@ begin
    Draw;
    while not Stopped loop
       Changed := False;
-      loop
-         Temperature_Topic.Try_Receive (TS, T, Got);
-         exit when not Got;
-         Have_T := True;
-         Last_T := T.Temperature;
-         Temp_Seq := T.Sequence;
-         Changed := True;
-      end loop;
-      loop
-         Humidity_Topic.Try_Receive (HS, H, Got);
-         exit when not Got;
-         Have_H := True;
-         Last_H := H.Humidity;
-         Hum_Seq := H.Sequence;
-         Changed := True;
-      end loop;
+
+      --  Check emergency commands first.
       loop
          Command_Topic.Try_Receive (CS, C, Got);
          exit when not Got;
+
          if C.Kind = Stop and then C.Target = 0 then
             Stopped := True;
             Changed := True;
          end if;
       end loop;
-      if Changed then
-         Draw;
+
+      exit when Stopped;
+
+      --  UC-18: timed temperature receive.
+      Temperature_Topic.Receive
+        (TS, T, Receive_Timeout, Got);
+
+      Temp_Last_Success := Got;
+
+      if Got then
+         Have_T := True;
+         Last_T := T.Temperature;
+         Temp_Seq := T.Sequence;
+         Changed := True;
       else
-         delay 0.01;
+         Temp_Timeouts := Temp_Timeouts + 1;
+      end if;
+
+      --  UC-18: timed humidity receive.
+      Humidity_Topic.Receive
+        (HS, H, Receive_Timeout, Got);
+
+      Hum_Last_Success := Got;
+
+      if Got then
+         Have_H := True;
+         Last_H := H.Humidity;
+         Hum_Seq := H.Sequence;
+         Changed := True;
+      else
+         Hum_Timeouts := Hum_Timeouts + 1;
+      end if;
+
+      --  Update when data arrives, or once per second
+      --  to display timeout counts even with no traffic.
+      if Changed or else Clock >= Next_Draw then
+         Draw;
+         Next_Draw := Clock + Seconds (1);
       end if;
    end loop;
+
+   --  Display final emergency-stop status.
+   Draw;
+
    Temp_In.Stop;
    Hum_In.Stop;
    Cmd_In.Stop;

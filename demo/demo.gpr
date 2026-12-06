@@ -16,7 +16,8 @@ project Demo is
       "temperature_sensor.adb",
       "humidity_sensor.adb",
       "lcd_display.adb",
-      "emergency_alert.adb");
+      "emergency_alert.adb",
+      "lcd_reliable.adb");
    package Compiler is
       for Default_Switches ("Ada") use
         ("-gnat2022", "-gnata", "-gnatwa", "-gnatwe", "-gnatVa", "-gnatyg", "-gnatyM100", "-g", "-O1");
